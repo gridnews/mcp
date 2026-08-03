@@ -1,0 +1,66 @@
+{
+  "name": "@gridnews/mcp",
+  "version": "0.1.0",
+  "description": "MCP server for GridNews — market news, press releases, and sentiment for AI agents.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gridnews/mcp.git"
+  },
+  "homepage": "https://github.com/gridnews/mcp#readme",
+  "bugs": {
+    "url": "https://github.com/gridnews/issues/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "gridnews",
+    "news",
+    "news-api",
+    "financial-news",
+    "market-news",
+    "press-releases",
+    "sentiment-analysis",
+    "stock-market",
+    "stocks",
+    "finance",
+    "fintech",
+    "ai",
+    "ai-agents",
+    "llm",
+    "llm-tools",
+    "claude",
+    "typescript"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "gridnews-mcp": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && chmod +x dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test test/*.test.js",
+    "start": "node dist/index.js",
+    "prepublishOnly": "npm run typecheck && npm run test"
+  },
+  "dependencies": {
+    "@gridnews/sdk": "^0.1.1",
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "zod": "^3.24.4"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.6",
+    "typescript": "^5.8.2"
+  }
+}
