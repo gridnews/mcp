@@ -245,10 +245,16 @@ export async function handleUsage(): Promise<string> {
 }
 
 function historyNote(
-  limits: { maxHistoryDays?: number; appliedDateFilter?: unknown } | undefined,
+  limits: { maxHistoryDays?: number | string; appliedDateFilter?: unknown } | undefined,
 ): string | undefined {
-  if (!limits?.maxHistoryDays || limits.maxHistoryDays === Infinity) return undefined;
-  return `\nNote: this key's tier is limited to ${limits.maxHistoryDays} days of history; older articles are excluded.`;
+  // The API reports an uncapped tier as the STRING "unlimited", not as a
+  // number or Infinity. Checking only for Infinity let that through and
+  // produced "limited to unlimited days of history" on every enterprise
+  // response — confirmed live against a real key. Anything that is not a
+  // finite number means there is no cap worth mentioning.
+  const days = limits?.maxHistoryDays;
+  if (typeof days !== "number" || !Number.isFinite(days) || days <= 0) return undefined;
+  return `\nNote: this key's tier is limited to ${days} days of history; older articles are excluded.`;
 }
 
 function stringify(value: unknown): string {

@@ -163,6 +163,27 @@ describe("search_news", () => {
     assert.match(text, /date unknown/);
   });
 
+  it("says nothing about history when the tier is uncapped", async () => {
+    // The API reports an uncapped tier as the string "unlimited"; emitting
+    // the note anyway produced "limited to unlimited days of history",
+    // which was live on every enterprise response.
+    routes.set("/api/query/search", (req, res) =>
+      json(res, 200, {
+        status: "success",
+        data: {
+          articles: [ARTICLE],
+          pagination: { limit: 10, total: 1, page: 1 },
+          query: {},
+          historyLimits: { maxHistoryDays: "unlimited", appliedDateFilter: null },
+        },
+      }),
+    );
+
+    const { text, isError } = await callTool("search_news", { query: "markets" });
+    assert.equal(isError, false);
+    assert.ok(!/history/i.test(text), `unexpected history note: ${text}`);
+  });
+
   it("rejects a too-short query before spending a request", async () => {
     let called = false;
     routes.set("/api/query/search", (req, res) => {
