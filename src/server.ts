@@ -1,11 +1,14 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { describeError } from "./errors.js";
 import {
+  eventDetailSchema,
+  handleEventDetail,
   handleListSources,
   handlePressReleases,
   handleSearchNews,
   handleSymbolNews,
   handleSymbolSentiment,
+  handleTopEvents,
   handleTopics,
   handleUsage,
   listSourcesSchema,
@@ -13,6 +16,7 @@ import {
   searchNewsSchema,
   symbolNewsSchema,
   symbolSentimentSchema,
+  topEventsSchema,
   topicsSchema,
 } from "./tools.js";
 
@@ -49,6 +53,28 @@ export function createServer(): McpServer {
       inputSchema: searchNewsSchema,
     },
     guard(handleSearchNews),
+  );
+
+  server.registerTool(
+    "get_top_events",
+    {
+      title: "Get top story clusters",
+      description:
+        "The biggest stories right now, as clusters of coverage rather than individual articles. Prefer this over search_news for open-ended questions like 'what is happening in the markets' — it ranks by how many INDEPENDENT outlets corroborated a story, so it surfaces what matters rather than whatever was published most recently. Report the independent-voice count, not the outlet count: outlets that republish each other count once, and a press release is a single issuer however many wires carried it.",
+      inputSchema: topEventsSchema,
+    },
+    guard(handleTopEvents),
+  );
+
+  server.registerTool(
+    "get_event_detail",
+    {
+      title: "Get one story cluster",
+      description:
+        "Every outlet that carried one story, grouped by independent voice, with the signal that matched each into the cluster. Use it to check how well-corroborated a story actually is before repeating it, and to cite the original reporting. Event ids are not permanent — clusters are rebuilt as the rules change, so re-resolve from get_top_events rather than storing ids.",
+      inputSchema: eventDetailSchema,
+    },
+    guard(handleEventDetail),
   );
 
   server.registerTool(

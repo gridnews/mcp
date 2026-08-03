@@ -2,6 +2,8 @@ import { z } from "zod";
 import { getClient } from "./config.js";
 import {
   formatArticles,
+  formatEventDetail,
+  formatEvents,
   formatPagination,
   formatPressRelease,
   formatSources,
@@ -260,4 +262,83 @@ function historyNote(
 function stringify(value: unknown): string {
   if (typeof value === "string") return value;
   return JSON.stringify(value);
+}
+
+export const topEventsSchema = {
+  minVoices: z
+    .number()
+    .int()
+    .min(1)
+    .max(20)
+    .optional()
+    .describe(
+      "Minimum independent voices. Pass 2 for corroborated stories only. No default — single-voice clusters are not hidden, they just rank last.",
+    ),
+  hours: z
+    .number()
+    .int()
+    .min(1)
+    .max(720)
+    .optional()
+    .describe("Only events still active within this many hours. Default: all history the tier allows."),
+  symbols: z
+    .array(z.string())
+    .optional()
+    .describe("Ticker symbols, e.g. ['AAPL']. Requires basic tier or above."),
+  type: z
+    .enum(["all", "article", "press_release"])
+    .optional()
+    .describe(
+      "'article' for journalism, 'press_release' for company announcements off the wires. Default: all.",
+    ),
+  orderBy: z
+    .enum([
+      "-impactScore",
+      "-lastSeenAt",
+      "-independentVoices",
+      "-sourcesCount",
+      "impactScore",
+      "lastSeenAt",
+    ])
+    .optional()
+    .describe("Sort order. Default -impactScore, which ranks corroborated stories first."),
+  limit: z.number().int().min(1).max(50).optional().describe("Events to return. Default 10."),
+  page: z.number().int().min(1).optional().describe("Page number. Default 1."),
+};
+
+export async function handleTopEvents(
+  args: z.infer<z.ZodObject<typeof topEventsSchema>>,
+): Promise<string> {
+  const result = await getClient().events.list({
+    minVoices: args.minVoices,
+    hours: args.hours,
+    symbols: args.symbols,
+    type: args.type,
+    orderBy: args.orderBy,
+    limit: args.limit ?? 10,
+    page: args.page,
+  });
+
+  const lines = [
+    "# Top events",
+    formatPagination(result.pagination),
+    "",
+    // Said once, up front: an agent that sees only "5 outlets" will report
+    // five confirmations, which is wrong far more often than right.
+    "Corroboration is `independent voices`, not outlet count. Outlets that republish each other count once.",
+    "",
+    formatEvents(result.events),
+  ];
+  return lines.filter((l) => l !== undefined).join("\n");
+}
+
+export const eventDetailSchema = {
+  event_id: z.string().describe("Event id from get_top_events."),
+};
+
+export async function handleEventDetail(
+  args: z.infer<z.ZodObject<typeof eventDetailSchema>>,
+): Promise<string> {
+  const detail = await getClient().events.get(args.event_id);
+  return formatEventDetail(detail);
 }

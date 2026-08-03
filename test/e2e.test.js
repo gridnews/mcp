@@ -107,8 +107,10 @@ describe("protocol surface", () => {
     const tools = await withClient(async (client) => (await client.listTools()).tools);
     const names = tools.map((t) => t.name).sort();
     assert.deepEqual(names, [
+      "get_event_detail",
       "get_symbol_news",
       "get_symbol_sentiment",
+      "get_top_events",
       "get_topics",
       "get_usage",
       "list_press_releases",
@@ -265,6 +267,102 @@ describe("get_topics", () => {
     assert.ok(!text.includes("0.0145244118437"), "centroid leaked into output");
     assert.ok(!text.includes("id17"), "articleIds leaked into output");
     assert.ok(text.length < 500, `expected a compact result, got ${text.length} chars`);
+  });
+});
+
+describe("events", () => {
+  const EVENT = {
+    id: "evt1",
+    summary: "HSBC to Sell Singapore Insurance Business to Allianz",
+    description: "HSBC agreed to sell its Singapore insurance arm.",
+    type: "article",
+    firstSeenAt: new Date(Date.now() - 4 * 3600 * 1000).toISOString(),
+    lastSeenAt: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+    entriesCount: 4,
+    sourcesCount: 4,
+    independentVoices: 2,
+    impactScore: 1.4721,
+    sourceReputation: 0.81,
+    symbols: ["HSBC"],
+    sectors: [],
+    industries: [],
+    sources: [
+      { title: "a", url: "https://wsj.com/a", sourceId: "wall-street-journal",
+        sourceName: "Wall Street Journal", publishedAt: new Date().toISOString(),
+        voiceKey: "wall-street-journal", joinedVia: "seed" },
+      { title: "b", url: "https://morningstar.com/b", sourceId: "dow-jones",
+        sourceName: "Dow Jones", publishedAt: new Date().toISOString(),
+        voiceKey: "wall-street-journal", joinedVia: "content_hash" },
+      { title: "c", url: "https://gurufocus.com/c", sourceId: "gurufocus",
+        sourceName: "GuruFocus", publishedAt: new Date().toISOString(),
+        voiceKey: "gurufocus", joinedVia: "title_similarity" },
+    ],
+  };
+
+  it("states corroboration as voices, not as outlet count", async () => {
+    routes.set("/api/query/events", (req, res) =>
+      json(res, 200, {
+        status: "success",
+        data: { events: [EVENT], pagination: { limit: 10, total: 1, page: 1 }, query: {} },
+      }),
+    );
+
+    const { text, isError } = await callTool("get_top_events", { minVoices: 2, limit: 10 });
+    assert.equal(isError, false);
+    assert.equal(lastRequest.query.get("minVoices"), "2");
+    // An agent shown only "4 outlets" would report four confirmations.
+    assert.match(text, /2 independent voices across 4 outlets/);
+    assert.match(text, /Corroboration is `independent voices`/);
+    // The outlet whose copy came from another must be visibly marked.
+    assert.match(text, /Dow Jones \[carrying wall-street-journal\]/);
+    assert.match(text, /event id: evt1/);
+  });
+
+  it("describes a press release as one issuer, not many confirmations", async () => {
+    routes.set("/api/query/events", (req, res) =>
+      json(res, 200, {
+        status: "success",
+        data: {
+          events: [{ ...EVENT, type: "press_release", independentVoices: 1, sourcesCount: 5 }],
+          pagination: { limit: 10, total: 1, page: 1 },
+          query: {},
+        },
+      }),
+    );
+    const { text } = await callTool("get_top_events", {});
+    assert.match(text, /5 distributors, 1 issuer/);
+  });
+
+  it("suggests how to widen an empty result instead of just saying none", async () => {
+    routes.set("/api/query/events", (req, res) =>
+      json(res, 200, {
+        status: "success",
+        data: { events: [], pagination: { limit: 10, total: 0, page: 1 }, query: {} },
+      }),
+    );
+    const { text } = await callTool("get_top_events", { minVoices: 5 });
+    assert.match(text, /Lower `minVoices`/);
+  });
+
+  it("names the mastheads that share one voice in the detail view", async () => {
+    routes.set("/api/query/events/evt1", (req, res) =>
+      json(res, 200, {
+        status: "success",
+        data: {
+          event: EVENT,
+          voices: [
+            { voiceKey: "wall-street-journal", outlets: ["Wall Street Journal", "Dow Jones"] },
+            { voiceKey: "gurufocus", outlets: ["GuruFocus"] },
+          ],
+          memberCap: 200,
+        },
+      }),
+    );
+
+    const { text, isError } = await callTool("get_event_detail", { event_id: "evt1" });
+    assert.equal(isError, false);
+    assert.match(text, /one voice, 2 mastheads/);
+    assert.match(text, /Wall Street Journal, Dow Jones/);
   });
 });
 

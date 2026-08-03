@@ -1,6 +1,6 @@
 {
   "name": "@gridnews/mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MCP server for GridNews — market news, press releases, and sentiment for AI agents.",
   "license": "MIT",
   "repository": {
@@ -31,7 +31,8 @@
     "llm",
     "llm-tools",
     "claude",
-    "typescript"
+    "typescript",
+    "news-clustering"
   ],
   "type": "module",
   "main": "./dist/index.js",
@@ -55,7 +56,7 @@
     "prepublishOnly": "npm run typecheck && npm run test"
   },
   "dependencies": {
-    "@gridnews/sdk": "^0.1.1",
+    "@gridnews/sdk": "^0.2.0",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "zod": "^3.24.4"
   },

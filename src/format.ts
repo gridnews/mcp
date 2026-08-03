@@ -1,5 +1,7 @@
 import type {
   Article,
+  EventDetailResult,
+  NewsEvent,
   Pagination,
   PressRelease,
   SourceInfo,
@@ -166,6 +168,89 @@ export function formatUsage(usage: UsageResult): string {
       `Today: ${usage.usage.requestsToday} used, ${usage.usage.remainingToday} remaining`,
     );
     if (usage.usage.resetTime) lines.push(`Resets: ${usage.usage.resetTime}`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * An event, with corroboration stated rather than implied.
+ *
+ * The two counts are printed side by side on purpose. `sourcesCount` is how
+ * many outlets carried the story; `independentVoices` is how many of those
+ * were not redistributing each other, and only the second is evidence. An
+ * agent shown a single number will treat it as confirmation, so the line
+ * spells out which is which.
+ */
+export function formatEvent(event: NewsEvent, index: number): string {
+  const lines = [`${index}. ${event.summary}`];
+
+  const corroboration =
+    event.type === "press_release"
+      ? `${event.sourcesCount} distributors, 1 issuer (a release is not corroboration)`
+      : `${event.independentVoices} independent ${
+          event.independentVoices === 1 ? "voice" : "voices"
+        } across ${event.sourcesCount} ${event.sourcesCount === 1 ? "outlet" : "outlets"}`;
+
+  lines.push(
+    `   ${metaLine([
+      corroboration,
+      `${event.entriesCount} filings`,
+      `impact ${event.impactScore.toFixed(2)}`,
+      `${formatAge(event.lastSeenAt)} (${event.lastSeenAt})`,
+      symbolNote(event.symbols),
+    ])}`,
+  );
+
+  if (event.description) {
+    lines.push(`   ${truncate(event.description, DESCRIPTION_CHARS)}`);
+  }
+
+  for (const source of event.sources.slice(0, 5)) {
+    // Show the voice an outlet resolved to when it differs from the outlet
+    // itself — that is the visible evidence for a count lower than the
+    // number of mastheads.
+    const carried =
+      source.voiceKey && source.voiceKey !== source.sourceId
+        ? ` [carrying ${source.voiceKey}]`
+        : "";
+    lines.push(`   - ${source.sourceName}${carried}: ${source.url}`);
+  }
+  if (event.sources.length > 5) {
+    lines.push(`   ... and ${event.sources.length - 5} more`);
+  }
+
+  lines.push(`   event id: ${event.id}`);
+  return lines.join("\n");
+}
+
+export function formatEvents(events: NewsEvent[]): string {
+  if (!events.length) {
+    return "No events matched. Lower `minVoices`, widen `hours`, or drop the symbol filter.";
+  }
+  return events.map((e, i) => formatEvent(e, i + 1)).join("\n\n");
+}
+
+export function formatEventDetail(detail: EventDetailResult): string {
+  const { event, voices } = detail;
+  const lines = [formatEvent(event, 1), ""];
+
+  lines.push("Independent voices:");
+  for (const voice of voices) {
+    const outlets = voice.outlets.join(", ");
+    // Several mastheads under one voice is the interesting case; naming
+    // them makes the collapse auditable instead of mysterious.
+    lines.push(
+      voice.outlets.length > 1
+        ? `  ${voice.voiceKey}: ${outlets}  (one voice, ${voice.outlets.length} mastheads)`
+        : `  ${voice.voiceKey}: ${outlets}`,
+    );
+  }
+
+  if (event.sources.length > 5) {
+    lines.push("", "All coverage:");
+    for (const s of event.sources) {
+      lines.push(`  - ${s.sourceName} (${formatAge(s.publishedAt)}, matched by ${s.joinedVia}): ${s.url}`);
+    }
   }
   return lines.join("\n");
 }

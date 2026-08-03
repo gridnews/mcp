@@ -2,9 +2,10 @@
 
 MCP server for [GridNews](https://gridnews.io) — market news, press releases, and sentiment for AI agents.
 
-Gives any MCP-capable assistant the latest market coverage: article search across
-thousands of sources, per-ticker news with an aggregate sentiment reading,
-primary-source wire releases, and trending topic clusters.
+Gives any MCP-capable assistant the latest market coverage: story clusters ranked
+by how many independent outlets corroborated them, article search across thousands
+of sources, per-ticker news with an aggregate sentiment reading, primary-source
+wire releases, and trending topic clusters.
 
 ## Install
 
@@ -83,6 +84,8 @@ Add to `~/.gemini/settings.json`:
 
 | Tool | Purpose | Minimum tier |
 |------|---------|--------------|
+| `get_top_events` | The biggest stories now, as clusters ranked by independent corroboration | free (filters need basic) |
+| `get_event_detail` | Every outlet that carried one story, grouped by independent voice | free |
 | `search_news` | Search articles and press releases by text, symbol, source, date, sentiment, and quality | free (filters need basic) |
 | `get_symbol_news` | Recent coverage for one ticker, plus an aggregate sentiment reading | free |
 | `get_symbol_sentiment` | Sentiment analysis for a ticker over a timeframe, with its basis | pro |
@@ -90,6 +93,34 @@ Add to `~/.gemini/settings.json`:
 | `list_sources` | The sources GridNews indexes, with ids for the `sources` filter | free |
 | `get_topics` | Trending topic clusters as keyword groups with article counts | none |
 | `get_usage` | The key's tier, entitlements, and remaining daily quota | free |
+
+### Corroboration, not outlet count
+
+`get_top_events` returns stories rather than documents, and reports two
+different numbers:
+
+- **`sourcesCount`** — how many outlets carried the story. This is reach.
+- **`independent voices`** — how many of those were not republishing each
+  other. This is the evidence.
+
+They are usually not the same. Outlets that redistribute each other collapse
+into one voice, so a story on five outlets all running the same wire copy is
+one voice, not five. Where an outlet was carrying someone else's copy, the
+tool marks it inline:
+
+```
+2 independent voices across 4 outlets · 4 filings · impact 1.47
+- Wall Street Journal: https://wsj.com/...
+- Dow Jones [carrying wall-street-journal]: https://morningstar.com/...
+- GuruFocus: https://gurufocus.com/...
+```
+
+A press release is always a single voice however many wires carried it — one
+issuer announcing itself is not confirmation.
+
+Pass `minVoices: 2` for corroborated stories only. There is no default:
+single-voice clusters are real distribution records and are not hidden, they
+just rank last.
 
 ### Tier behaviour
 
