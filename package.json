@@ -1,7 +1,7 @@
 {
   "name": "@gridnews/mcp",
   "version": "0.2.0",
-  "description": "MCP server for GridNews — market news, press releases, and sentiment for AI agents.",
+  "description": "MCP server for GridNews \u2014 market news, press releases, and sentiment for AI agents.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -63,5 +63,9 @@
   "devDependencies": {
     "@types/node": "^20.19.6",
     "typescript": "^5.8.2"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }
