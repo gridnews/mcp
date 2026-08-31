@@ -1,6 +1,6 @@
 {
   "name": "@gridnews/mcp",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "description": "MCP server for GridNews \u2014 market news, press releases, and sentiment for AI agents.",
   "license": "MIT",
   "repository": {
@@ -38,7 +38,7 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "gridnews-mcp": "./dist/index.js"
+    "gridnews-mcp": "dist/index.js"
   },
   "files": [
     "dist",
