@@ -2,9 +2,12 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { describeError } from "./errors.js";
 import {
   eventDetailSchema,
+  getResearchSchema,
   handleEventDetail,
+  handleGetResearch,
   handleListSources,
   handlePressReleases,
+  handleResearch,
   handleSearchNews,
   handleSymbolNews,
   handleSymbolSentiment,
@@ -13,14 +16,47 @@ import {
   handleUsage,
   listSourcesSchema,
   pressReleasesSchema,
+  researchSchema,
   searchNewsSchema,
   symbolNewsSchema,
   symbolSentimentSchema,
   topEventsSchema,
   topicsSchema,
+  type Progress,
 } from "./tools.js";
 
-export const SERVER_VERSION = "0.1.0";
+export const SERVER_VERSION = "0.3.0";
+
+/** The part of a tool call's context the handlers use. */
+interface CallContext {
+  _meta?: { progressToken?: string | number };
+  sendNotification: (notification: any) => Promise<void>;
+}
+
+/**
+ * Progress for a long call, when the client asked for it (by sending a
+ * progress token). Clients that reset their timeout on progress then wait
+ * for a deep research request instead of abandoning it.
+ */
+function progressOf(context: CallContext | undefined): { report?: Progress; flush: () => Promise<void> } {
+  const token = context?._meta?.progressToken;
+  if (token === undefined) return { flush: async () => {} };
+  let step = 0;
+  // In order, and all sent before the result: the client drops progress for a call it has answered.
+  let sent = Promise.resolve();
+  return {
+    report: (message) => {
+      step += 1;
+      const progress = step;
+      sent = sent
+        .then(() =>
+          context!.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress, message } }),
+        )
+        .catch(() => {});
+    },
+    flush: () => sent,
+  };
+}
 
 /**
  * Wraps a handler so a thrown SDK error becomes a readable `isError` result
@@ -28,10 +64,13 @@ export const SERVER_VERSION = "0.1.0";
  * agent nothing to work with; one that returns "this needs the pro tier" lets
  * it adapt on the next call.
  */
-function guard<A>(handler: (args: A) => Promise<string>) {
-  return async (args: A) => {
+function guard<A>(handler: (args: A, progress?: Progress) => Promise<string>) {
+  return async (args: A, context?: CallContext) => {
+    const progress = progressOf(context);
     try {
-      return { content: [{ type: "text" as const, text: await handler(args) }] };
+      const text = await handler(args, progress.report);
+      await progress.flush();
+      return { content: [{ type: "text" as const, text }] };
     } catch (error) {
       return {
         content: [{ type: "text" as const, text: describeError(error) }],
@@ -130,6 +169,28 @@ export function createServer(): McpServer {
       inputSchema: topicsSchema,
     },
     guard(handleTopics),
+  );
+
+  server.registerTool(
+    "research",
+    {
+      title: "Research with Grid AI",
+      description:
+        "Read documents and return verbatim, cited excerpts, with an optional comparison across them. Give `urls` to read specific documents (a filing, a release, the reports on it), or leave them out to search the web or news. depth 'deep' also compares the sources and answers up to 3 questions, separating what the sources state from inference and naming gaps and tensions. Use it when a question needs the documents themselves rather than headlines. Requires pro tier or above. Waits up to `waitSeconds` (default 50); an unfinished request keeps running and get_research collects it by id. Cite excerpts as [n] with the source URL.",
+      inputSchema: researchSchema,
+    },
+    guard(handleResearch),
+  );
+
+  server.registerTool(
+    "get_research",
+    {
+      title: "Collect a Grid AI research request",
+      description:
+        "The sources, excerpts and analysis of a research request by its id, waiting up to `waitSeconds` for it to finish. Use it when the research tool returned before the request finished. Results are kept for an hour and can only be read with the API key that made the request.",
+      inputSchema: getResearchSchema,
+    },
+    guard(handleGetResearch),
   );
 
   server.registerTool(

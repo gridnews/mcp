@@ -1,16 +1,17 @@
 import { z } from "zod";
-import { getClient } from "./config.js";
+import { getClient, hasApiKey } from "./config.js";
 import {
   formatArticles,
   formatEventDetail,
   formatEvents,
   formatPagination,
   formatPressRelease,
+  formatResearch,
   formatSources,
   formatTopics,
   formatUsage,
 } from "./format.js";
-import type { Sentiment } from "@gridnews/sdk";
+import { GridNewsResearchError, type ResearchFrame, type Sentiment } from "@gridnews/sdk";
 
 const sentimentEnum = z.enum(["positive", "negative", "neutral"]);
 
@@ -341,4 +342,184 @@ export async function handleEventDetail(
 ): Promise<string> {
   const detail = await getClient().events.get(args.event_id);
   return formatEventDetail(detail);
+}
+
+// ---------------------------------------------------------------------------
+// Grid AI research (over the stream WebSocket)
+// ---------------------------------------------------------------------------
+
+/** Reports a step of a long call to the MCP client, when it asked for progress. */
+export type Progress = (message: string) => void;
+
+/**
+ * MCP clients commonly give up on a tool call after about a minute, and a deep
+ * request may take four. So the tools wait a bounded time and hand back what
+ * has arrived with the request id; the request keeps running on the server
+ * and get_research collects it.
+ */
+const DEFAULT_WAIT_SECONDS = 50;
+const READ_EVERY_MS = 5000;
+
+const researchIdSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9._:-]{1,64}$/, "A research id is 1-64 letters, digits, '.', '_', ':' or '-'.");
+
+const waitSecondsSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(240)
+  .optional()
+  .describe(
+    `How long to wait for the result before returning what has arrived, in seconds. Default ${DEFAULT_WAIT_SECONDS}. An unfinished request keeps running; collect it with get_research.`,
+  );
+
+export const researchSchema = {
+  query: z.string().min(3).max(300).describe("What to research, as a question or topic. 3-300 characters."),
+  urls: z
+    .array(z.string().url())
+    .min(1)
+    .max(8)
+    .optional()
+    .describe("Up to 8 public http(s) documents to read instead of searching, e.g. a filing and two reports on it."),
+  depth: z
+    .enum(["quick", "deep"])
+    .optional()
+    .describe(
+      "quick (default, up to 90s): read the sources and return cited excerpts. deep (up to 240s): also compare them and answer `questions`; needs at least 3 sources, or 2 different urls.",
+    ),
+  questions: z
+    .array(z.string().min(3).max(500))
+    .min(1)
+    .max(3)
+    .optional()
+    .describe("Up to 3 questions for a deep request. Default: the query."),
+  mode: z.enum(["web", "news"]).optional().describe("Search the web (default) or news."),
+  domains: z
+    .array(z.string())
+    .max(5)
+    .optional()
+    .describe("Up to 5 domains to search within, e.g. ['sec.gov']. Ignored when `urls` is given."),
+  sources: z
+    .number()
+    .int()
+    .min(1)
+    .max(8)
+    .optional()
+    .describe("How many search results to read, 1-8. Default 4 (quick) or 6 (deep)."),
+  waitSeconds: waitSecondsSchema,
+};
+
+export async function handleResearch(
+  args: z.infer<z.ZodObject<typeof researchSchema>>,
+  progress?: Progress,
+): Promise<string> {
+  if (!hasApiKey()) {
+    throw new Error("Grid AI research needs a GridNews API key on the Pro plan or above. Set GRIDNEWS_API_KEY in the MCP server config.");
+  }
+  // The server's own rules, checked here so a malformed request costs no connection.
+  const depth = args.depth ?? "quick";
+  if (depth === "quick" && args.questions) throw new Error('Questions need depth "deep".');
+  if (depth === "deep" && args.urls && new Set(args.urls).size < 2) {
+    throw new Error("Deep analysis compares documents: give at least 2 different URLs, or none to search.");
+  }
+  if (depth === "deep" && !args.urls && args.sources !== undefined && args.sources < 3) {
+    throw new Error("Deep analysis reads at least 3 sources.");
+  }
+
+  const frames: ResearchFrame[] = [];
+  const ws = getClient().stream.websocket({ onMessage: () => {} }, { filter: NO_NEWS });
+  try {
+    const job = ws.research(
+      {
+        query: args.query,
+        urls: args.urls,
+        mode: args.mode,
+        domains: args.domains,
+        sources: args.sources,
+        depth,
+        questions: args.questions,
+      },
+      {
+        onFrame: (frame) => {
+          frames.push(frame);
+          progress?.(progressNote(frame));
+        },
+      },
+    );
+    try {
+      await within(job.result, (args.waitSeconds ?? DEFAULT_WAIT_SECONDS) * 1000);
+    } catch (error) {
+      // Ended after sources arrived: what arrived stands, with how it ended.
+      if (!(error instanceof GridNewsResearchError) || !frames.some((f) => f.type === "research.source")) throw error;
+    }
+    return formatResearch({ id: job.id, query: args.query, frames });
+  } finally {
+    ws.stop();
+  }
+}
+
+export const getResearchSchema = {
+  id: researchIdSchema.describe("The id the research tool returned."),
+  waitSeconds: waitSecondsSchema,
+};
+
+export async function handleGetResearch(
+  args: z.infer<z.ZodObject<typeof getResearchSchema>>,
+  progress?: Progress,
+): Promise<string> {
+  if (!hasApiKey()) {
+    throw new Error("Grid AI research needs a GridNews API key on the Pro plan or above. Set GRIDNEWS_API_KEY in the MCP server config.");
+  }
+  const deadline = Date.now() + (args.waitSeconds ?? DEFAULT_WAIT_SECONDS) * 1000;
+  const ws = getClient().stream.websocket({ onMessage: () => {} }, { filter: NO_NEWS });
+  try {
+    let frames = await ws.getResearch(args.id);
+    let reported = 0;
+    for (;;) {
+      for (const frame of frames.slice(reported)) progress?.(progressNote(frame));
+      reported = Math.max(reported, frames.length);
+      if (finished(frames) || Date.now() >= deadline) break;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(READ_EVERY_MS, deadline - Date.now())));
+      frames = await ws.getResearch(args.id);
+    }
+    return formatResearch({ id: args.id, frames });
+  } finally {
+    ws.stop();
+  }
+}
+
+/**
+ * The research connection needs no news. A filter no headline matches keeps
+ * the broadcast off it; research frames are not filtered.
+ */
+const NO_NEWS = { kind: "press_release" as const, q: "gridnews-mcp-research-connection" };
+
+function finished(frames: ResearchFrame[]): boolean {
+  return frames.some((f) => f.type === "research.done" || (f.type === "research.error" && f.terminal));
+}
+
+/** Resolves when `promise` does, or after `ms` without it; rejects with its rejection. */
+async function within(promise: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([promise, new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function progressNote(frame: ResearchFrame): string {
+  switch (frame.type) {
+    case "research.accepted":
+      return `Accepted: reading ${frame.sources} source${frame.sources === 1 ? "" : "s"} (${frame.depth})`;
+    case "research.source":
+      return `[${frame.source.citation}] ${frame.source.status}: ${frame.source.title || frame.source.url}`;
+    case "research.analysis":
+      return frame.analysis.generation?.status === "pending" ? "Analysis drafted; a written version is being prepared" : "Analysis ready";
+    case "research.done":
+      return `Done (${frame.status})`;
+    case "research.error":
+      return `Ended: ${frame.message}`;
+  }
 }

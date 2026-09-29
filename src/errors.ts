@@ -4,6 +4,7 @@ import {
   GridNewsConnectionError,
   GridNewsPermissionError,
   GridNewsRateLimitError,
+  GridNewsResearchError,
 } from "@gridnews/sdk";
 import { hasApiKey } from "./config.js";
 
@@ -44,6 +45,8 @@ export function describeError(error: unknown): string {
     return `GridNews rate limit exceeded (429).${remainingNote}${resetNote} Wait before retrying rather than looping.`;
   }
 
+  if (error instanceof GridNewsResearchError) return describeResearchError(error);
+
   if (error instanceof GridNewsConnectionError) {
     return `Could not reach the GridNews API: ${error.message}`;
   }
@@ -54,6 +57,30 @@ export function describeError(error: unknown): string {
   }
 
   return error instanceof Error ? error.message : String(error);
+}
+
+function describeResearchError(error: GridNewsResearchError): string {
+  const wait = error.retryAfter ? ` Wait ${error.retryAfter}s before sending another.` : "";
+  switch (error.code) {
+    case "plan_required":
+      return "Grid AI research needs an API key on the Pro plan or above.";
+    case "busy":
+      return `This API key already has the most research requests running at once (2 on Pro, 4 on Business). Wait for one to finish, or collect it with get_research.${wait}`;
+    case "rate_limited":
+      return `Too many research requests on this API key.${wait || " Wait a minute before sending another."}`;
+    case "not_found":
+      return "No research request with this id on this API key, or its results have expired. Results are kept for an hour.";
+    case "duplicate_id":
+      return "This request id was used for another request in the last hour. Leave `id` out to have one generated.";
+    case "invalid_request":
+      return `The research request was refused: ${error.message}`;
+    case "connection_closed":
+      return hasApiKey()
+        ? `Could not hold a GridNews stream connection: ${error.message} Research needs a Pro or Business key, and uses one of the key's stream connections while it runs.`
+        : "Grid AI research needs a GridNews API key on the Pro plan or above. Set GRIDNEWS_API_KEY in the MCP server config.";
+    default:
+      return `Grid AI research ended without a result (${error.code}): ${error.message}${wait}`;
+  }
 }
 
 function readStringField(body: unknown, field: string): string | undefined {

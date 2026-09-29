@@ -4,6 +4,9 @@ import type {
   NewsEvent,
   Pagination,
   PressRelease,
+  ResearchAnalysis,
+  ResearchFrame,
+  ResearchSource,
   SourceInfo,
   UsageResult,
 } from "@gridnews/sdk";
@@ -251,6 +254,137 @@ export function formatEventDetail(detail: EventDetailResult): string {
     for (const s of event.sources) {
       lines.push(`  - ${s.sourceName} (${formatAge(s.publishedAt)}, matched by ${s.joinedVia}): ${s.url}`);
     }
+  }
+  return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Grid AI research
+// ---------------------------------------------------------------------------
+
+const EXCERPTS_PER_SOURCE = 4;
+const QUOTE_CHARS = 480;
+
+/**
+ * A research request as its frames stand: finished, ended early, or still
+ * running. The frames are the one record of a request (the research tool
+ * collects them as they arrive, get_research reads them back), so one view
+ * serves both.
+ */
+export function formatResearch(view: { id: string; query?: string; frames: ResearchFrame[] }): string {
+  let accepted: Extract<ResearchFrame, { type: "research.accepted" }> | undefined;
+  let done: Extract<ResearchFrame, { type: "research.done" }> | undefined;
+  let ended: Extract<ResearchFrame, { type: "research.error" }> | undefined;
+  const sources = new Map<string, ResearchSource>();
+  const analyses = new Map<string, ResearchAnalysis>();
+  for (const frame of [...view.frames].sort((a, b) => a.seq - b.seq)) {
+    if (frame.type === "research.accepted") accepted = frame;
+    else if (frame.type === "research.source") sources.set(frame.source.sourceId, frame.source);
+    // A pending generation is followed by the same analysis again; the last one stands.
+    else if (frame.type === "research.analysis") analyses.set(frame.analysis.analysisId, frame.analysis);
+    else if (frame.type === "research.done") done = frame;
+    else if (frame.type === "research.error" && frame.terminal) ended = frame;
+  }
+  const ordered = [...sources.values()].sort((a, b) => a.citation - b.citation);
+
+  const lines = [`# Grid AI research${view.query ? `: ${truncate(view.query, 160)}` : ""}`];
+  const state = done
+    ? done.status === "complete"
+      ? "complete"
+      : "partial (the deadline or a failure ended it early)"
+    : ended
+      ? `ended early (${ended.code})`
+      : "still running";
+  lines.push(
+    metaLine([
+      `id ${view.id}`,
+      accepted ? `${accepted.depth}` : undefined,
+      state,
+      done
+        ? `${done.counts.retrieved} of ${done.counts.sources} sources read`
+        : `${ordered.length}${accepted ? ` of ${accepted.sources}` : ""} sources so far`,
+      done ? `${(done.durationMs / 1000).toFixed(1)}s` : undefined,
+    ]),
+  );
+  if (!done && !ended) {
+    lines.push(`Not finished yet. Call get_research with id "${view.id}" to collect the rest; results are kept for an hour.`);
+  }
+  if (ended) lines.push(`Ended early: ${ended.message}`);
+  if (done?.analysis?.status === "skipped") {
+    lines.push("No analysis: the sources read did not reach the minimum evidence for a deep comparison.");
+  }
+  for (const warning of done?.warnings ?? []) lines.push(`Note: ${warning}`);
+
+  lines.push("", "## Sources");
+  if (!ordered.length) lines.push("None yet.");
+  for (const source of ordered) {
+    lines.push(`[${source.citation}] ${source.title || source.url}`);
+    lines.push(
+      `    ${metaLine([
+        source.domain,
+        source.publishedAt
+          ? `${formatAge(source.publishedAt)} (${source.publishedAt}, ${source.dateBasis} date)`
+          : "date unknown",
+        source.kind === "release" ? "press release" : undefined,
+        source.status === "retrieved" ? undefined : `${source.status}${source.failure ? `: ${source.failure}` : ""}`,
+        source.duplicateOf ? `same document as ${source.duplicateOf}` : undefined,
+        source.truncated ? "long document, read in part" : undefined,
+      ])}`,
+    );
+    lines.push(`    ${source.url}`);
+    for (const excerpt of source.excerpts.slice(0, EXCERPTS_PER_SOURCE)) {
+      lines.push(`    > ${truncate(excerpt.quote, QUOTE_CHARS)}`);
+    }
+  }
+
+  const citationOf = new Map(ordered.map((source) => [source.sourceId, source.citation]));
+  for (const analysis of analyses.values()) {
+    const sourceOfExcerpt = new Map(analysis.excerpts.map((excerpt) => [excerpt.excerptId, excerpt.sourceId]));
+    const cite = (excerptIds: string[]) => {
+      const citations = [
+        ...new Set(
+          excerptIds
+            .map((id) => citationOf.get(sourceOfExcerpt.get(id) ?? ""))
+            .filter((n): n is number => typeof n === "number"),
+        ),
+      ].sort((a, b) => a - b);
+      return citations.length ? ` ${citations.map((n) => `[${n}]`).join("")}` : "";
+    };
+    lines.push("", `## Analysis: ${truncate(analysis.question, 200)}`);
+    const generation = analysis.generation?.status;
+    lines.push(
+      metaLine([
+        analysis.method === "generated"
+          ? `written by ${analysis.model ?? "a local model"}${analysis.support ? ", checked against the excerpts" : ""}`
+          : "extractive: sentences taken from the sources",
+        generation === "pending" ? "a written version is still being prepared" : undefined,
+        analysis.support?.removed ? `${analysis.support.removed} unsupported statement(s) removed` : undefined,
+      ]),
+    );
+    if (analysis.findings.length) {
+      lines.push("Findings:");
+      for (const finding of analysis.findings) {
+        lines.push(`- ${finding.kind === "inference" ? "(inference) " : ""}${finding.text}${cite(finding.excerptIds)}`);
+      }
+    }
+    if (analysis.connections.length) {
+      lines.push("Connections:");
+      for (const connection of analysis.connections) {
+        lines.push(`- ${connection.relationship}: ${connection.text}${cite(connection.excerptIds)}`);
+      }
+    }
+    if (analysis.gaps.length) {
+      lines.push("Gaps:");
+      for (const gap of analysis.gaps) lines.push(`- ${gap}`);
+    }
+    for (const warning of analysis.warnings) lines.push(`Note: ${warning}`);
+  }
+
+  if (ordered.some((source) => source.excerpts.length)) {
+    lines.push(
+      "",
+      "Cite claims as [n] with the source URL. Excerpts are verbatim; findings marked (inference) go beyond what the sources state.",
+    );
   }
   return lines.join("\n");
 }

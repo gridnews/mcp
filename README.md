@@ -5,7 +5,9 @@ MCP server for [GridNews](https://gridnews.io) — market news, press releases, 
 Gives any MCP-capable assistant the latest market coverage: story clusters ranked
 by how many independent outlets corroborated them, article search across thousands
 of sources, per-ticker news with an aggregate sentiment reading, primary-source
-wire releases, and trending topic clusters.
+wire releases, and trending topic clusters. With a Pro key it can also run Grid AI
+research: read documents or search results and return verbatim, cited excerpts, with
+an optional comparison across them.
 
 ## Install
 
@@ -79,6 +81,7 @@ Add to `~/.gemini/settings.json`:
 | `GRIDNEWS_API_KEY` | — | Your API key. Required for everything except `get_topics`. |
 | `GRIDNEWS_BASE_URL` | `https://api.gridnews.io` | Override the API host. |
 | `GRIDNEWS_TIMEOUT_MS` | `30000` | Per-request timeout. Raise it if you use `get_symbol_sentiment` heavily. |
+| `GRIDNEWS_WS_URL` | `wss://stream.gridnews.io` | Override the stream host `research` and `get_research` connect to. |
 
 ## Tools
 
@@ -93,6 +96,8 @@ Add to `~/.gemini/settings.json`:
 | `list_sources` | The sources GridNews indexes, with ids for the `sources` filter | free |
 | `get_topics` | Trending topic clusters as keyword groups with article counts | none |
 | `get_usage` | The key's tier, entitlements, and remaining daily quota | free |
+| `research` | Read documents or search results and return cited excerpts; `deep` also compares them | pro |
+| `get_research` | Collect a research request that was still running when `research` returned | pro |
 
 ### Corroboration, not outlet count
 
@@ -121,6 +126,43 @@ issuer announcing itself is not confirmation.
 Pass `minVoices: 2` for corroborated stories only. There is no default:
 single-voice clusters are real distribution records and are not hidden, they
 just rank last.
+
+### Grid AI research
+
+`research` reads up to 8 documents you name (`urls`), or searches the web or news
+and reads the results, and returns the passages that bear on the query, quoted
+verbatim and numbered for citation. `depth: "deep"` goes further: it compares the
+sources and answers up to 3 `questions`, marking which statements are the
+sources' and which are inference, and naming gaps and disagreements. A deep
+request needs at least 3 sources, or 2 different URLs; below that it would be one
+document paraphrased, which is not analysis.
+
+```
+# Grid AI research: Why was the export rule extended?
+id sdk-4f1c... · deep · complete · 4 of 4 sources read · 38.2s
+
+## Sources
+[1] Commerce extends chip export rule
+    reuters.com · 3h ago (2026-09-29T09:12:00Z, page date)
+    https://reuters.com/...
+    > The department said the extension gives ...
+
+## Analysis: Why was the export rule extended?
+Findings:
+- Both reports tie the extension to the licensing review. [1][3]
+- (inference) The timing suggests ... [2]
+```
+
+A quick request takes up to 90 seconds and a deep one up to 4 minutes. Many MCP
+clients give up on a tool call after about a minute, so `research` waits
+`waitSeconds` (default 50) and then returns what has arrived with the request
+id. The request keeps running, and `get_research` collects it. Results are kept
+for an hour. Clients that ask for progress get a notification per source, which
+lets those that reset their timeout on progress wait for the whole request.
+
+Research runs over the GridNews stream WebSocket and uses one of the key's stream
+connections while it runs. Each key may run 2 requests at once on Pro and 4 on
+Business, and research counts against the key's Grid AI allowance.
 
 ### Tier behaviour
 

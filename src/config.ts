@@ -1,4 +1,5 @@
-import { GridNews } from "@gridnews/sdk";
+import { GridNews, type WebSocketConstructor } from "@gridnews/sdk";
+import { WebSocket } from "ws";
 
 /**
  * The GridNews client, built once from the environment.
@@ -20,6 +21,14 @@ export function getClient(): GridNews {
       // The on-demand sentiment endpoint analyses articles at request time and
       // is routinely slower than the SDK's 15s default.
       timeoutMs: Number(process.env.GRIDNEWS_TIMEOUT_MS ?? 30000),
+      // Grid AI research runs over the stream WebSocket. `ws` on every Node
+      // version rather than the global one Node 22 has, so there is one
+      // transport to reason about.
+      wsUrl: process.env.GRIDNEWS_WS_URL,
+      webSocketImpl: WebSocket as unknown as WebSocketConstructor,
+      // A refused key closes without a retry; a full connection cap is worth
+      // a few tries, not the SDK's ten while a tool call waits.
+      maxStreamReconnects: 3,
     });
   }
   return client;
